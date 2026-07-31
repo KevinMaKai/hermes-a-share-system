@@ -1,0 +1,72 @@
+[
+  {
+    "version": 1,
+    "timestamp": "2026-07-19T08:30:27.277344",
+    "label": "初始化基线 v1.0",
+    "auto": false,
+    "files": {
+      "scripts/quant_decision.py": "c81f7078e5d8",
+      "scripts/data_fetcher.py": "cc4b987ae6b7",
+      "scripts/sentiment_analyzer.py": "4d4bd300ddd7",
+      "scripts/kline_analyzer.py": "a645800c1cbe",
+      "scripts/capital_flow.py": "15ca5d457b0e",
+      "scripts/deterministic_validator.py": "4ea94948532d",
+      "scripts/news_aggregator.py": "3b2ff7613ea9",
+      "references/investment-logic-chain.md": "4bb53e1ab16f",
+      "references/serenity-framework.md": "89877ec18ec2",
+      "references/investment-classics.md": "f0a9f5e0370c",
+      "SKILL.md": "d33055b9721a"
+    },
+    "params": {
+      "A50": "\"sym\":\"560350.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "沪深300": "\"sym\":\"000300.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "中证500": "\"sym\":\"000905.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "创业板": "\"sym\":\"399006.SZ\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "科创50": "\"sym\":\"000688.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "恒生科技": "\"sym\":\"513180.SS\",\"type\":\"QDII\",\"region\":\"港股\"",
+      "创新药": "\"sym\":\"159992.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "半导体设备": "\"sym\":\"159516.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "半导体芯片": "\"sym\":\"159995.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "机器人": "\"sym\":\"159770.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "白酒": "\"sym\":\"512690.SS\",\"type\":\"行业\",\"region\":\"A股\"",
+      "军工": "\"sym\":\"512660.SS\",\"type\":\"行业\",\"region\":\"A股\"",
+      "稀有金属": "\"sym\":\"562800.SS\",\"type\":\"行业\",\"region\":\"A股\"",
+      "红利低波": "\"sym\":\"563180.SS\",\"type\":\"SmartBeta\",\"region\":\"A股\""
+    }
+  },
+  {
+    "version": 2,
+    "timestamp": "2026-07-19T08:30:57.812339",
+    "label": "v3.0 完整: 三档决策+动态权重+便宜陷阱+数据质量+执行闭环+版本管理+组合优化",
+    "auto": false,
+    "files": {
+      "scripts/quant_decision.py": "c81f7078e5d8",
+      "scripts/data_fetcher.py": "cc4b987ae6b7",
+      "scripts/sentiment_analyzer.py": "4d4bd300ddd7",
+      "scripts/kline_analyzer.py": "a645800c1cbe",
+      "scripts/capital_flow.py": "15ca5d457b0e",
+      "scripts/deterministic_validator.py": "4ea94948532d",
+      "scripts/news_aggregator.py": "3b2ff7613ea9",
+      "references/investment-logic-chain.md": "4bb53e1ab16f",
+      "references/serenity-framework.md": "89877ec18ec2",
+      "references/investment-classics.md": "f0a9f5e0370c",
+      "SKILL.md": "d33055b9721a"
+    },
+    "params": {
+      "A50": "\"sym\":\"560350.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "沪深300": "\"sym\":\"000300.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "中证500": "\"sym\":\"000905.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "创业板": "\"sym\":\"399006.SZ\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "科创50": "\"sym\":\"000688.SS\",\"type\":\"宽基\",\"region\":\"A股\"",
+      "恒生科技": "\"sym\":\"513180.SS\",\"type\":\"QDII\",\"region\":\"港股\"",
+      "创新药": "\"sym\":\"159992.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "半导体设备": "\"sym\":\"159516.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "半导体芯片": "\"sym\":\"159995.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "机器人": "\"sym\":\"159770.SZ\",\"type\":\"行业\",\"region\":\"A股\"",
+      "白酒": "\"sym\":\"512690.SS\",\"type\":\"行业\",\"region\":\"A股\"",
+      "军工": "\"sym\":\"512660.SS\",\"type\":\"行业\",\"region\":\"A股\"",
+      "稀有金属": "\"sym\":\"562800.SS\",\"type\":\"行业\",\"region\":\"A股\"",
+      "红利低波": "\"sym\":\"563180.SS\",\"type\":\"SmartBeta\",\"region\":\"A股\""
+    }
+  }
+]
