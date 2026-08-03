@@ -585,7 +585,9 @@ class Engine:
         t=datetime.now(); chk=[]
         boj=(datetime(2026,7,30)-t).days
         chk.append(("BOJ","FAIL" if 0<boj<=7 else ("WARN" if boj<=14 else "PASS"),f"{boj}天"))
-        fomc=(datetime(2026,8,1)-t).days
+        # 2026年FOMC日程: 1/27-28, 3/17-18, 4/28-29, 6/16-17, 7/28-29(已过), 9/15-16, 10/27-28, 12/8-9
+        # 🔴 2026-08-03修正: 原硬编码2026-08-01是错的(8月无FOMC)。下次=9/15。
+        fomc=(datetime(2026,9,15)-t).days
         chk.append(("FOMC","FAIL" if 0<fomc<=7 else ("WARN" if fomc<=14 else "PASS"),f"{fomc}天"))
         n225=self.macro.get("N225",{}).get("closes",[])
         if len(n225)>=2:

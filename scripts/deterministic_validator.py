@@ -87,7 +87,7 @@ class IronRules:
     # BOJ/FOMC 窗口
     EVENT_WINDOWS = {
         "BOJ_7_30": datetime(2026, 7, 30),
-        "FOMC_7_30": datetime(2026, 7, 30),
+        "FOMC_9_15": datetime(2026, 9, 15),
     }
     
     # Kelly 参数
