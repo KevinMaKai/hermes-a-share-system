@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-多源异构对抗分析框架 v1.0
+多源异构对抗分析框架 v2.0
 ==========================
 基于 Google Agentic Design Patterns (Antonio Gulli, 2025) 的:
   Pattern 5: Multi-Agent Debate (advocate / skeptic / synthesizer)
   Pattern 6: Verifier-Critic (generator → critic → revise)
-  Pattern 2: Reflexion (self-correction)
+  Pattern 2: Reflexion (self-correction)  ← v2.0新增
 
 映射到投资分析:
   Advocate(多头)  = 收集所有看涨信号(技术/资金/宏观/周期/历史类比)
   Skeptic(空头)   = 收集所有看跌信号(同源异构)
   Judge(裁判)     = 多空对冲→综合判决→周期过滤→最终结论
+  Reflexion(反思) = 裁判判决后自我审视→修正偏差 ← v2.0新增
+
+v2.0升级:
+  1. 裁判加权系统: 周期/风险×2.0权重, 技术/估值/历史×1.0, 新闻情绪×1.5
+  2. 源7新增: 新闻情绪源(接入news_aggregator.py)
+  3. 源4增强: A股专用跨资产信号(北向资金/AH溢价/股债收益差)
+  4. 源6扩充: 底部背离/旗形突破/放量突破/恐慌V型等形态
+  5. Pattern 2 Reflexion层: 裁判后加自我反思修正
 
 核心原则: 不是让LLM互吵, 而是让异构数据源从不同角度各自独立判决,
          然后对抗碰撞。数据驱动, 不是观点驱动。
@@ -162,8 +170,14 @@ class SignalSources:
 
     @staticmethod
     def source_cross_asset(name, macro_batch):
-        """源4: 跨资产信号 (DXY/收益率/铜金比/油金比对黄金的交叉影响)"""
+        """源4: 跨资产信号 (全球+A股双引擎)
+        全球链: DXY/美10Y/VIX/铜金比/油金比
+        A股链(v2.0新增): 北向资金/AH溢价/股债收益差/恒生科技
+        """
         signals = {"bull": [], "bear": [], "neutral": []}
+
+        # ===== 全球链 (原有,对商品/黄金权重更高) =====
+        is_commodity = name in COMMODITY_SYMS
 
         # DXY → 黄金反向
         dxy_c = macro_batch.get("DXY", {}).get("closes", [])
@@ -218,6 +232,41 @@ class SignalSources:
             elif oil_now < 65 and oil_5d < -3:
                 signals["neutral"].append("油价下跌→通缩预期→黄金无通胀对冲需求")
 
+        # ===== A股专用跨资产信号 (v2.0新增) =====
+        # 对A股ETF/个股,这些信号比铜金比更有价值
+        if not is_commodity:
+            # 1. 北向资金代理: 用恒生指数vs沪深300的相对强弱作为外资风向标
+            hsi_c = macro_batch.get("恒生", {}).get("closes", [])
+            csi_c = macro_batch.get("沪深300", {}).get("closes", [])
+            if hsi_c and csi_c and len(hsi_c) >= 20 and len(csi_c) >= 20:
+                hsi_5d = (hsi_c[-1] / hsi_c[-5] - 1) * 100 if len(hsi_c) >= 5 else 0
+                csi_5d = (csi_c[-1] / csi_c[-5] - 1) * 100 if len(csi_c) >= 5 else 0
+                rel = hsi_5d - csi_5d  # 港股强于A股=外资偏好上升
+                if rel > 1.5:
+                    signals["bull"].append(f"港股5日跑赢A股{rel:.1f}%→外资偏好回升")
+                elif rel < -1.5:
+                    signals["bear"].append(f"港股5日弱于A股{rel:.1f}%→外资可能流出")
+
+            # 2. AH溢价: 用恒生中国企业指数(H股)代理
+            # 简化: 如果有沪深300和恒生数据,估算AH相对变化
+            if csi_c and hsi_c and len(csi_c) >= 2 and len(hsi_c) >= 2:
+                csi_chg = (csi_c[-1] / csi_c[-2] - 1) * 100
+                hsi_chg = (hsi_c[-1] / hsi_c[-2] - 1) * 100
+                # A强H弱=内资主导(可能是国家队托底)
+                if csi_chg > 0.5 and hsi_chg < -0.3:
+                    signals["bull"].append("A股强于港股→内资/国家队托底信号")
+
+            # 3. 股债收益差代理: 用10Y国债和沪深300股息率估算
+            # 沪深300股息率约2.5%, 10Y国债用US10Y代理(如果无CN10Y)
+            cn10y = macro_batch.get("CN10Y", {}).get("price")
+            if cn10y and csi_c and len(csi_c) >= 60:
+                csi_div = 0.025  # 沪深300平均股息率估计
+                spread = cn10y - csi_div * 100
+                if spread > 2.0:
+                    signals["bull"].append(f"股债收益差={spread:.1f}%→股票性价比突出")
+                elif spread < 0.5:
+                    signals["bear"].append(f"股债收益差={spread:.1f}%→债券性价比更高")
+
         return signals
 
     @staticmethod
@@ -265,77 +314,247 @@ class SignalSources:
 
     @staticmethod
     def source_historical_analog(name, closes, macro_batch):
-        """源6: 历史类比 (当前技术形态 vs 历史相似期)"""
+        """源6: 历史类比 (v2.0扩充: 8种技术形态识别)"""
         signals = {"bull": [], "bear": [], "neutral": []}
         if len(closes) < 60:
             signals["neutral"].append("数据不足")
             return signals
 
-        # 计算20日动量
+        # 计算多维度指标
         mom_20 = (closes[-1] / closes[-20] - 1) * 100
-        # RSI
+        mom_5 = (closes[-1] / closes[-5] - 1) * 100 if len(closes) >= 5 else 0
         rsi = Tech.rsi(closes)
-        # 距低
         low52 = min(closes[-252:] if len(closes) >= 252 else closes)
+        high52 = max(closes[-252:] if len(closes) >= 252 else closes)
         fl = (closes[-1] / low52 - 1) * 100
+        fh = (closes[-1] / high52 - 1) * 100
 
-        # 历史类比规则库
+        # MACD判断背离
+        mdiff, mdea, mbar = Tech.macd(closes)
+
+        # 均线排列
+        if len(closes) >= 60:
+            ma5 = sum(closes[-5:]) / 5
+            ma10 = sum(closes[-10:]) / 10
+            ma20 = sum(closes[-20:]) / 20
+            ma60 = sum(closes[-60:]) / 60
+        else:
+            ma5 = ma10 = ma20 = ma60 = closes[-1]
+
+        # ===== 形态1: 极度恐慌底 (原有,保留) =====
         if rsi and rsi < 25 and mom_20 < -10:
             signals["bull"].append(
                 f"历史类比: RSI={rsi}+20日跌{mom_20:.0f}%→"
                 f"类似2018Q4/2022Q3极度恐慌后反弹概率70%+"
             )
-        elif rsi and rsi > 75 and mom_20 > 15:
+
+        # ===== 形态2: 顶部信号 (原有,保留) =====
+        if rsi and rsi > 75 and mom_20 > 15:
             signals["bear"].append(
                 f"历史类比: RSI={rsi}+20日涨{mom_20:.0f}%→"
                 f"类似2021Q1/2024Q4顶部信号"
             )
-        elif fl < 5 and rsi and rsi < 35:
+
+        # ===== 形态3: 黄金坑 (原有,保留) =====
+        if fl < 5 and rsi and rsi < 35:
             signals["bull"].append(
                 f"历史类比: 地板+超卖→"
                 f"类似2019Q1/2023Q1黄金坑形态"
             )
-        else:
+
+        # ===== 形态4: 底部背离 (v2.0新增) =====
+        # 价格创新低但MACD柱缩短=底背离
+        if len(closes) >= 30 and mdiff is not None and mbar is not None:
+            # 检查近10日内是否有新的价格低点
+            recent_low = min(closes[-10:])
+            prior_low = min(closes[-30:-10]) if len(closes) >= 30 else closes[-1]
+            # MACD柱状图从深负转浅负
+            if recent_low < prior_low * 0.98 and mbar > -0.5:
+                signals["bull"].append(
+                    f"历史类比: 价格新低但MACD柱收窄→"
+                    f"底背离,类似2019/1和2022/10反转前兆"
+                )
+
+        # ===== 形态5: 多头排列 (v2.0新增) =====
+        if ma5 > ma10 > ma20 > ma60 and mom_5 > 0:
+            signals["bull"].append(
+                f"历史类比: MA5>10>20>60多头排列+5日涨{mom_5:.1f}%→"
+                f"类似2020/7和2024/9趋势加速期"
+            )
+
+        # ===== 形态6: 空头排列 (v2.0新增) =====
+        if ma5 < ma10 < ma20 < ma60 and mom_5 < 0:
+            signals["bear"].append(
+                f"历史类比: MA5<10<20<60空头排列+5日跌{mom_5:.1f}%→"
+                f"类似2015/8和2018/6趋势加速下跌"
+            )
+
+        # ===== 形态7: V型反转 (v2.0新增) =====
+        if len(closes) >= 15:
+            # 5日内暴跌>8%后3日内反弹>5%
+            drop_5d = (closes[-5] / closes[-10] - 1) * 100 if len(closes) >= 10 else 0
+            bounce_3d = (closes[-1] / closes[-3] - 1) * 100 if len(closes) >= 3 else 0
+            if drop_5d < -8 and bounce_3d > 5:
+                signals["bull"].append(
+                    f"历史类比: 5日跌{drop_5d:.0f}%后3日反弹{bounce_3d:.0f}%→"
+                    f"V型反转,类似2020/3和2024/2恐慌后急速修复"
+                )
+
+        # ===== 形态8: 旗形整理突破 (v2.0新增) =====
+        if len(closes) >= 30:
+            # 前20日窄幅波动(波动率<3%),最近3日突破上沿
+            range_20 = (max(closes[-20:]) - min(closes[-20:])) / avg(closes[-20:]) * 100
+            upper = max(closes[-20:])
+            if range_20 < 5 and closes[-1] > upper * 1.02 and mom_5 > 2:
+                signals["bull"].append(
+                    f"历史类比: 20日窄幅整理(振幅{range_20:.1f}%)+突破上沿→"
+                    f"旗形突破,类似2024/10整理后突破"
+                )
+
+        # 无信号时输出
+        if not any([signals["bull"], signals["bear"]]):
             signals["neutral"].append(
                 f"无明确历史类比(20日{mom_20:+.0f}%, RSI={rsi})"
             )
 
         return signals
 
+    @staticmethod
+    def source_news_sentiment(name):
+        """源7: 新闻情绪 (v2.0新增 — 接入news_aggregator.py输出)
+        读取本地新闻摘要文件,按关键词匹配资产,统计利好/利空条数。
+        如果新闻文件不存在,返回中性(不影响debate)。
+        """
+        signals = {"bull": [], "bear": [], "neutral": []}
+        import os
+        from datetime import datetime as _dt
+
+        hermes_home = os.path.expanduser("~/.hermes")
+        today_str = _dt.now().strftime("%Y%m%d")
+        news_file = os.path.join(hermes_home, "macro_data", f"news_digest_{today_str}.json")
+
+        if not os.path.exists(news_file):
+            signals["neutral"].append("今日无新闻摘要文件(需运行news_aggregator)")
+            return signals
+
+        try:
+            with open(news_file, "r", encoding="utf-8") as f:
+                news_items = json.load(f)
+        except Exception:
+            signals["neutral"].append("新闻摘要文件读取失败")
+            return signals
+
+        if not news_items:
+            signals["neutral"].append("今日新闻摘要为空")
+            return signals
+
+        # 资产关键词映射
+        ASSET_KEYWORDS = {
+            "半导体设备": ["半导体", "芯片", "设备", "晶圆", "封装", "EDA", "GPU"],
+            "机器人": ["机器人", "人形", "减速器", "伺服", "自动化"],
+            "创新药": ["创新药", "医药", "CXO", "生物", "医保", "临床"],
+            "红利低波": ["红利", "股息", "高股息", "低波"],
+            "黄金": ["黄金", "金价", "避险", "通胀对冲"],
+            "电力": ["电力", "电网", "特高压", "核电"],
+            "锂电池": ["锂电池", "锂矿", "碳酸锂", "宁德", "电池"],
+        }
+
+        # 利好/利空关键词库
+        BULL_KW = ["利好", "大涨", "突破", "创新高", "超预期", "增长", "补贴",
+                   "政策支持", "减税", "刺激", "回购", "增持", "获批", "放量",
+                   "订单", "国产替代", "突破封锁", "采购", "扩产", "加速"]
+        BEAR_KW = ["利空", "暴跌", "下跌", "低于预期", "亏损", "下滑", "裁员",
+                   "制裁", "关税", "限制", "调查", "处罚", "退市", "爆雷",
+                   "减持", "解禁", "破发", "库存积压", "需求疲软", "价格战"]
+
+        target_kws = ASSET_KEYWORDS.get(name, [name])
+        matched_news = []
+        bull_count = 0
+        bear_count = 0
+
+        for item in news_items:
+            title = item.get("title", "")
+            if any(kw in title for kw in target_kws):
+                matched_news.append(title)
+                if any(kw in title for kw in BULL_KW):
+                    bull_count += 1
+                elif any(kw in title for kw in BEAR_KW):
+                    bear_count += 1
+
+        if not matched_news:
+            signals["neutral"].append(f"今日新闻中无{name}相关条目(扫描{len(news_items)}条)")
+        else:
+            if bull_count > bear_count:
+                signals["bull"].append(
+                    f"新闻情绪偏多: {bull_count}条利好 vs {bear_count}条利空"
+                    f"(匹配{len(matched_news)}条相关新闻)"
+                )
+            elif bear_count > bull_count:
+                signals["bear"].append(
+                    f"新闻情绪偏空: {bear_count}条利空 vs {bull_count}条利好"
+                    f"(匹配{len(matched_news)}条相关新闻)"
+                )
+            else:
+                signals["neutral"].append(
+                    f"新闻情绪中性: 利好{bull_count}条/利空{bear_count}条"
+                    f"(匹配{len(matched_news)}条相关新闻)"
+                )
+
+        return signals
+
+
+# ===== 源权重定义 (v2.0加权系统) =====
+SOURCE_WEIGHTS = {
+    "经济周期": 2.0,   # 周期是最高维度的判断,一票否决/强奖
+    "风险量化": 2.0,   # 波动率/回撤直接决定持仓风险
+    "新闻情绪": 1.5,   # 消息面是短期催化剂
+    "跨资产":   1.5,   # 跨资产信号对趋势有领先性
+    "技术面":   1.0,   # 标准权重
+    "估值面":   1.0,   # 标准权重
+    "历史类比": 1.0,   # 标准权重
+}
+
 
 # ===== 对抗辩论 =====
 class AdversarialDebate:
-    """多空对抗 + 裁判综合"""
+    """多空对抗 + 加权裁判 + Reflexion反思 (v2.0)"""
 
     @staticmethod
     def debate(name, all_sources, cycle_info):
         """
-        Pattern 5: Multi-Agent Debate
-        Advocate(多头) vs Skeptic(空头) → Judge(裁判)
+        Pattern 5: Multi-Agent Debate (加权版)
+        Advocate(多头) vs Skeptic(空头) → Judge(加权裁判)
         """
         bull_points = []
         bear_points = []
         neutral_points = []
+        bull_weighted = 0.0
+        bear_weighted = 0.0
 
         for source_name, signals in all_sources.items():
+            w = SOURCE_WEIGHTS.get(source_name, 1.0)
+            n_bull = len(signals.get("bull", []))
+            n_bear = len(signals.get("bear", []))
+            bull_weighted += n_bull * w
+            bear_weighted += n_bear * w
+
             for pt in signals.get("bull", []):
-                bull_points.append(f"[{source_name}] {pt}")
+                bull_points.append(f"[{source_name}×{w:.1f}] {pt}")
             for pt in signals.get("bear", []):
-                bear_points.append(f"[{source_name}] {pt}")
+                bear_points.append(f"[{source_name}×{w:.1f}] {pt}")
             for pt in signals.get("neutral", []):
                 neutral_points.append(f"[{source_name}] {pt}")
 
-        # ===== Judge: 量化裁判 =====
-        bull_score = len(bull_points)
-        bear_score = len(bear_points)
-        total = bull_score + bear_score + len(neutral_points)
+        # ===== Judge: 加权裁判 =====
+        total_weighted = bull_weighted + bear_weighted
 
-        if total == 0:
+        if total_weighted == 0:
             verdict = "无信号"
             confidence = 0
+            ratio = 50
         else:
-            # 多空比 (0-100, 50=中性)
-            ratio = bull_score / max(bull_score + bear_score, 1) * 100
+            # 加权多空比 (0-100, 50=中性)
+            ratio = bull_weighted / max(total_weighted, 0.01) * 100
             confidence = abs(ratio - 50) * 2  # 0-100
 
             # 周期过滤: 如果周期fit=0, 多头扣分
@@ -360,14 +579,78 @@ class AdversarialDebate:
             else:
                 verdict = f"🟡 中性 ({ratio:.0f}%多){verdict_note}"
 
+        # ===== Pattern 2: Reflexion 自我反思修正 =====
+        reflexion = AdversarialDebate._reflexion(
+            name, ratio, bull_points, bear_points, cycle_info
+        )
+
+        if reflexion["adjustment"] != 0:
+            old_ratio = ratio
+            ratio = max(0, min(100, ratio + reflexion["adjustment"]))
+            direction = "上调" if reflexion["adjustment"] > 0 else "下调"
+            verdict += f" → 反思{direction}{abs(reflexion['adjustment'])}"
+            confidence = min(100, confidence + 5)  # 反思增加置信度
+
         return {
             "verdict": verdict,
             "bull_points": bull_points,
             "bear_points": bear_points,
             "neutral_points": neutral_points,
-            "bull_score": bull_score,
-            "bear_score": bear_score,
+            "bull_score": len(bull_points),
+            "bear_score": len(bear_points),
+            "bull_weighted": round(bull_weighted, 1),
+            "bear_weighted": round(bear_weighted, 1),
             "confidence": round(confidence, 0),
+            "ratio": round(ratio, 0),
+            "reflexion": reflexion,
+        }
+
+    @staticmethod
+    def _reflexion(name, ratio, bull_points, bear_points, cycle_info):
+        """Pattern 2: Reflexion — 裁判判决后的自我审视
+        检查判决是否存在系统性偏差,返回修正值。
+        修正值范围: -10 ~ +10
+        """
+        adjustments = []
+
+        # 规则1: 极端单向共识 = 危险 (所有人看多时反而该警惕)
+        n_bull = len(bull_points)
+        n_bear = len(bear_points)
+        total = n_bull + n_bear
+        if total >= 6:
+            if ratio > 80 and n_bear == 0:
+                adjustments.append(("极端多头无空头信号→警惕群体思维", -5))
+            elif ratio < 20 and n_bull == 0:
+                adjustments.append(("极端空头无多头信号→可能过度悲观", +5))
+
+        # 规则2: 高风险资产的判决应偏保守
+        for pt in bear_points:
+            if "极端不稳定" in pt or "历史风险高" in pt:
+                if ratio > 55:
+                    adjustments.append(("高风险资产不应轻易看多", -5))
+                break
+
+        # 规则3: 周期逆风 + 技术面偏多 = 虚假信号
+        if cycle_info.get("fit") == 0 and ratio > 50:
+            tech_bull = sum(1 for p in bull_points if "[技术面" in p)
+            if tech_bull >= 2:
+                adjustments.append(("周期逆风下技术面多头可能虚高", -3))
+
+        # 规则4: 多源共识 = 高可信度 (不加修正但记录)
+        sources_bull = set()
+        for p in bull_points:
+            if "]" in p:
+                src = p.split("]")[0].strip("[")
+                sources_bull.add(src.split("×")[0])
+        if len(sources_bull) >= 4 and 55 <= ratio <= 75:
+            adjustments.append(("四源以上共识偏多→信号可信度高", +3))
+
+        net_adjust = sum(a[1] for a in adjustments)
+        net_adjust = max(-10, min(10, net_adjust))
+
+        return {
+            "adjustment": net_adjust,
+            "factors": [a[0] for a in adjustments] if adjustments else ["无偏差修正"],
         }
 
 
@@ -405,7 +688,7 @@ def analyze(name, macro_batch=None):
     cycle = EconomicCycle.determine(macro_batch)
     cycle_fit = EconomicCycle.asset_fit(name, cycle["name"])
 
-    # ===== 六源异构信号采集 =====
+    # ===== 七源异构信号采集 (v2.0: +新闻情绪) =====
     sources = {
         "技术面": SignalSources.source_technical(closes, highs, lows, volumes),
         "估值面": SignalSources.source_valuation(
@@ -415,6 +698,7 @@ def analyze(name, macro_batch=None):
         "跨资产": SignalSources.source_cross_asset(name, macro_batch),
         "风险量化": SignalSources.source_risk_metrics(closes),
         "历史类比": SignalSources.source_historical_analog(name, closes, macro_batch),
+        "新闻情绪": SignalSources.source_news_sentiment(name),
     }
 
     # ===== 对抗辩论 =====
@@ -455,13 +739,13 @@ def print_report(result):
 
     # 多空对抗
     print(f"\n  📊 多空对抗:")
-    print(f"     多头信号({debate['bull_score']}条):")
+    print(f"     多头信号({debate['bull_score']}条, 加权{debate.get('bull_weighted', '?')}分):")
     for pt in debate["bull_points"]:
         print(f"       🟢 {pt}")
     if not debate["bull_points"]:
         print(f"       (无)")
 
-    print(f"\n     空头信号({debate['bear_score']}条):")
+    print(f"\n     空头信号({debate['bear_score']}条, 加权{debate.get('bear_weighted', '?')}分):")
     for pt in debate["bear_points"]:
         print(f"       🔴 {pt}")
     if not debate["bear_points"]:
@@ -473,6 +757,14 @@ def print_report(result):
             print(f"       ⚪ {pt}")
         if len(debate["neutral_points"]) > 3:
             print(f"       ...还有{len(debate['neutral_points'])-3}条")
+
+    # Reflexion反思 (v2.0)
+    reflexion = debate.get("reflexion", {})
+    if reflexion.get("adjustment", 0) != 0:
+        print(f"\n  🔍 Reflexion反思:")
+        for factor in reflexion.get("factors", []):
+            adj_sign = "+" if reflexion["adjustment"] > 0 else ""
+            print(f"     • {factor}")
 
     # 判决
     print(f"\n{'='*70}")
