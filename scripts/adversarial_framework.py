@@ -176,61 +176,64 @@ class SignalSources:
         """
         signals = {"bull": [], "bear": [], "neutral": []}
 
-        # ===== 全球链 (原有,对商品/黄金权重更高) =====
+        # ===== 全球链 =====
         is_commodity = name in COMMODITY_SYMS
 
-        # DXY → 黄金反向
-        dxy_c = macro_batch.get("DXY", {}).get("closes", [])
-        if dxy_c:
-            dxy_now = dxy_c[-1]
-            if dxy_now < 99:
-                signals["bull"].append(f"美元弱(DXY={dxy_now:.1f})→利好黄金")
-            elif dxy_now > 103:
-                signals["bear"].append(f"美元强(DXY={dxy_now:.1f})→压制黄金")
-            else:
-                signals["neutral"].append(f"美元中性(DXY={dxy_now:.1f})")
-
-        # 美10Y → 黄金成本
+        # --- 通用信号: 对所有资产都有效 ---
+        # 美10Y → 所有风险资产的实际利率成本
         y10 = macro_batch.get("US10Y", {}).get("price")
         if y10:
             if y10 > 4.5:
-                signals["bear"].append(f"美10Y={y10:.1f}%→高实际利率压制黄金")
+                signals["bear"].append(f"美10Y={y10:.1f}%→高利率压制风险资产估值")
             elif y10 < 3.5:
-                signals["bull"].append(f"美10Y={y10:.1f}%→低利率利好黄金")
+                signals["bull"].append(f"美10Y={y10:.1f}%→低利率利好风险资产")
             else:
                 signals["neutral"].append(f"美10Y={y10:.1f}%中性")
 
-        # VIX → 避险需求
+        # VIX → 全球风险偏好 (对所有资产有效)
         vix = macro_batch.get("VIX", {}).get("price")
         vix_c = macro_batch.get("VIX", {}).get("closes", [])
         if vix_c and len(vix_c) >= 2:
             vix_chg = (vix_c[-1] / vix_c[-2] - 1) * 100
             if vix and vix > 25:
-                signals["bull"].append(f"VIX={vix:.0f}恐慌→避险买盘")
+                signals["bull"].append(f"VIX={vix:.0f}恐慌→全球避险情绪升温")
             elif vix and vix < 13:
-                signals["bear"].append(f"VIX={vix:.0f}乐观→避险需求低")
+                signals["bear"].append(f"VIX={vix:.0f}乐观→避险需求低,风险资产承压")
             else:
                 signals["neutral"].append(f"VIX={vix:.0f}正常")
 
-        # 铜/金比 → 工业需求 vs 避险
-        cu = macro_batch.get("铜", {}).get("price")
-        au = macro_batch.get("黄金", {}).get("price")
-        if cu and au:
-            cg = cu / au
-            if cg < 0.00014:
-                signals["bull"].append("铜金比极低→经济弱,避险需求高")
-            elif cg > 0.00020:
-                signals["bear"].append("铜金比高→经济强,风险偏好高,黄金弱")
+        # --- 商品专用信号: 只对黄金/原油/铜等商品触发 ---
+        if is_commodity:
+            # DXY → 黄金反向 (只对商品有意义)
+            dxy_c = macro_batch.get("DXY", {}).get("closes", [])
+            if dxy_c:
+                dxy_now = dxy_c[-1]
+                if dxy_now < 99:
+                    signals["bull"].append(f"美元弱(DXY={dxy_now:.1f})→利好黄金")
+                elif dxy_now > 103:
+                    signals["bear"].append(f"美元强(DXY={dxy_now:.1f})→压制黄金")
+                else:
+                    signals["neutral"].append(f"美元中性(DXY={dxy_now:.1f})")
 
-        # 原油 → 通胀预期
-        oil_c = macro_batch.get("原油", {}).get("closes", [])
-        if oil_c and len(oil_c) >= 5:
-            oil_now = oil_c[-1]
-            oil_5d = (oil_c[-1] / oil_c[-5] - 1) * 100
-            if oil_now > 85 and oil_5d > 3:
-                signals["bull"].append("油价飙升→通胀预期升→黄金对冲需求")
-            elif oil_now < 65 and oil_5d < -3:
-                signals["neutral"].append("油价下跌→通缩预期→黄金无通胀对冲需求")
+            # 铜/金比 → 工业需求 vs 避险 (只对商品有意义)
+            cu = macro_batch.get("铜", {}).get("price")
+            au = macro_batch.get("黄金", {}).get("price")
+            if cu and au:
+                cg = cu / au
+                if cg < 0.00014:
+                    signals["bull"].append("铜金比极低→经济弱,避险需求高")
+                elif cg > 0.00020:
+                    signals["bear"].append("铜金比高→经济强,风险偏好高,黄金弱")
+
+            # 原油 → 通胀预期 (只对商品有意义)
+            oil_c = macro_batch.get("原油", {}).get("closes", [])
+            if oil_c and len(oil_c) >= 5:
+                oil_now = oil_c[-1]
+                oil_5d = (oil_c[-1] / oil_c[-5] - 1) * 100
+                if oil_now > 85 and oil_5d > 3:
+                    signals["bull"].append("油价飙升→通胀预期升→黄金对冲需求")
+                elif oil_now < 65 and oil_5d < -3:
+                    signals["neutral"].append("油价下跌→通缩预期→黄金无通胀对冲需求")
 
         # ===== A股专用跨资产信号 (v2.0新增) =====
         # 对A股ETF/个股,这些信号比铜金比更有价值
