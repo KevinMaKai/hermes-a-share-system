@@ -243,32 +243,50 @@ def _fetch_fred_data():
     results = {}
     # FRED系列ID
     series = {
-        "GDP": "GDP",            # GDP
-        "A191RL1Q225SBEA": "GDPgrowth",  # GDP增长率
-        "CPIAUCSL": "CPI",       # CPI
+        "GDP": "GDP",            # GDP总量
+        "A191RL1Q225SBEA": "GDPgrowth",  # GDP增长率(年化)
+        "CPIAUCSL": "CPI",       # CPI指数(需算同比)
+        "CPIAUCNS": "CPI YoY",  # CPI同比(备用)
         "UNRATE": "Unemployment", # 失业率
         "FEDFUNDS": "FedRate",   # 联邦基金利率
         "T10YIE": "Breakeven",   # 10年盈亏平衡通胀率
         "DGS10": "US10Y",        # 10Y名义收益率
         "DGS2": "US2Y",          # 2Y收益率
+        "T10Y2Y": "Spread10Y2Y", # 10Y-2Y利差
+        "PCEPILFE": "CorePCE",   # 核心PCE价格指数
+        "NPMFS": "ISM_PMI",      # ISM制造业PMI (尝试)
     }
     
     for series_id, name in series.items():
-        url = f"https://api.stlouisfed.org/fred/series/observations?series_id={series_id}&api_key={fred_key}&file_type=json&limit=3&sort_order=desc"
+        url = f"https://api.stlouisfed.org/fred/series/observations?series_id={series_id}&api_key={fred_key}&file_type=json&limit=15&sort_order=desc"
         raw = _fetch_url(url, timeout=10)
         if raw:
             try:
                 d = json.loads(raw)
                 obs = d.get("observations", [])
                 if obs:
-                    latest = obs[0]
-                    val_str = latest.get("value", ".")
-                    if val_str != ".":
-                        results[name] = {
-                            "value": float(val_str),
-                            "date": latest.get("date"),
-                            "source": "FRED",
-                        }
+                    # 取最新有效值
+                    for o in obs:
+                        val_str = o.get("value", ".")
+                        if val_str != ".":
+                            results[name] = {
+                                "value": float(val_str),
+                                "date": o.get("date"),
+                                "source": "FRED",
+                            }
+                            # 如果是CPI指数,额外算同比(需要13个月的数据)
+                            if series_id == "CPIAUCSL":
+                                # obs[0]=本月 obs[12]=去年同月
+                                if len(obs) > 12:
+                                    yoy_val = obs[12].get("value", ".")
+                                    if yoy_val != ".":
+                                        yoy = (float(val_str) / float(yoy_val) - 1) * 100
+                                        results["CPI_YoY"] = {
+                                            "value": round(yoy, 1),
+                                            "date": o.get("date"),
+                                            "source": "FRED (calculated YoY)",
+                                        }
+                            break
             except:
                 pass
     
@@ -314,15 +332,28 @@ def fetch_all():
             print(f"  → FRED API: {len(fred)}项")
             # 映射到统一格式
             if "GDPgrowth" in fred and "gdp_growth" not in data:
-                data["gdp_growth"] = {"value": fred["GDPgrowth"]["value"], "name": "US GDP Growth", "source": "FRED", "date": fred["GDPgrowth"]["date"]}
+                data["gdp_growth"] = {"value": fred["GDPgrowth"]["value"], "name": "US GDP Growth (annualized)", "source": "FRED", "date": fred["GDPgrowth"]["date"]}
             if "CPI" in fred and "cpi" not in data:
-                # FRED的CPI是指数值,需要算同比
-                cpi_obs = fred.get("CPI", {})
-                data["cpi"] = {"value": cpi_obs.get("value", 0), "name": "CPI Index", "source": "FRED", "date": cpi_obs.get("date")}
+                # 优先用计算出的CPI同比
+                if "CPI_YoY" in fred:
+                    data["cpi"] = {"value": fred["CPI_YoY"]["value"], "name": "US CPI YoY", "source": "FRED", "date": fred["CPI_YoY"]["date"]}
+                elif "Breakeven" in fred:
+                    data["cpi"] = {"value": fred["Breakeven"]["value"], "name": "US Breakeven Inflation (10Y)", "source": "FRED", "date": fred["Breakeven"].get("date", "")}
+                    data["cpi"]["note"] = "市场通胀预期(盈亏平衡),非CPI同比"
             if "Unemployment" in fred and "unemployment" not in data:
                 data["unemployment"] = {"value": fred["Unemployment"]["value"], "name": "US Unemployment", "source": "FRED", "date": fred["Unemployment"]["date"]}
             if "FedRate" in fred:
-                data["fed_rate"] = {"value": fred["FedRate"]["value"], "name": "Fed Funds Rate", "source": "FRED"}
+                data["fed_rate"] = {"value": fred["FedRate"]["value"], "name": "Fed Funds Rate", "source": "FRED", "date": fred["FedRate"].get("date", "")}
+            # 收益率曲线用FRED的
+            if "US10Y" in fred and "US2Y" in fred:
+                spread = round(fred["US10Y"]["value"] - fred["US2Y"]["value"], 2)
+                data["yield_curve"] = {
+                    "10y": fred["US10Y"]["value"], "2y": fred["US2Y"]["value"],
+                    "spread": spread, "inverted": spread < 0,
+                    "name": "Yield Curve 10Y-2Y", "source": "FRED",
+                }
+            if "ISM_PMI" in fred and "ism_pmi" not in data:
+                data["ism_pmi"] = {"value": fred["ISM_PMI"]["value"], "name": "ISM Manufacturing PMI", "source": "FRED", "date": fred["ISM_PMI"].get("date", "")}
     
     # 2. Yahoo Finance (利率/黄金/美元 — 实时可靠)
     if "real_interest_rate" not in data:

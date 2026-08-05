@@ -1,7 +1,7 @@
 --- 
 name: a-share-etf-strategy
 description: "A股科技ETF投资分析：中美宏观框架 + Serenity瓶颈理论 + 实时数据抓取 + 每日策报"
-version: 3.15.0
+version: 3.15.1
 platforms: [linux]
 metadata:
   hermes:
@@ -22,6 +22,8 @@ metadata:
 **v3.14新增(2026-08-04)：** 对抗框架v2.0——加权裁判(周期/风险×2.0)+源7新闻情绪+A股专用跨资产信号(北向代理/AH溢价/股债收益差)+8种历史形态+Pattern 2 Reflexion反思层。跨资产信号分流修复(商品专用DXY/铜金比/油金比不再误触发A股)。OCR升级RapidOCR(ONNX引擎)。
 
 **v3.15新增(2026-08-05)：** Pattern 7 跨模型对抗审查+ICL——`adversarial_critic.py`在每轮分析后用异构模型(GLM分析→DeepSeek审查/DeepSeek分析→GLM审查)做零上下文独立审查。审查教训自动沉淀到`~/.hermes/macro_data/icl_lessons.json`，下次分析前自动注入(最近5条)。周期源(源3)按资产类型分流:黄金/商品/成长股各自独立的增长-通胀信号逻辑(DeepSeek审查首轮发现"全球增长上行对黄金是空头不是多头"→已修复)。commit `bc3e84b`。
+
+**v3.15.1新增(2026-08-05)：** 真实宏观经济数据前置采集——`real_macro_fetcher.py`在每次分析前自动拉真实GDP/ISM PMI/CPI/失业率/实际利率，替代旧引擎用利差/纳指/铜金比"猜"增长方向的做法。数据优先级：手动覆盖文件(`~/.hermes/macro_data/real_macro_override.json`) > FRED API > Yahoo Finance > 搜索引擎。12小时缓存。用户原话批评："你从哪看到的全球增长上行，你作为AI工程化落地，必须有可靠的实时的前置信息获取"。commit `a2d762b`。
 
 ## ⚙️ 全局规则：多subagent聚合 + 多源异构对抗协议（v3.9 — 2026-07-20）
 
@@ -382,6 +384,63 @@ L9   LASSO因子筛选  VIF共线性检测+21维自动压零冗余 (lasso_factor
 
 详见 `references/agentic-design-patterns.md`、`references/adversarial-v2-architecture.md` 和 `references/icl-adversarial-critic.md`。
 
+#### 真实宏观经济数据前置采集 (real_macro_fetcher.py, v3.15.1新增)
+
+**用户原话批评："你从哪看到的全球增长上行？你作为AI工程化落地，必须有可靠的实时的前置信息获取。"**
+
+旧引擎EconomicCycle.determine()用三个**代理指标**猜增长方向（利差>0.5→"增长上行"/纳指5日涨>1%→"增长上行"/铜金比>0.00018→"增长上行"）——全是市场指标在猜经济，没有一个直接的经济数据。
+
+`real_macro_fetcher.py` 解决这个根本问题：
+
+**数据采集优先级（高→低）：**
+1. **手动覆盖文件** `~/.hermes/macro_data/real_macro_override.json` — agent用mcp_smart_search/搜索拉到的真实数据写入此文件，引擎直接用
+2. **FRED API**（如配置了FRED_API_KEY）— 美联储官方数据，最权威
+3. **Yahoo Finance** — 实时市场数据（10Y收益率/TIP/DXY/黄金/VIX）
+4. **搜索引擎** — Bing/DuckDuckGo搜索ISM/GDP/CPI（不稳定，作为最后fallback）
+
+**采集的数据项（9项）：**
+- ISM制造业PMI（>50=扩张，最直接的制造业增长指标）
+- GDP增长率（年化，季度）
+- CPI通胀率（核心PCE）
+- 失业率
+- 实际利率（名义10Y收益率 - CPI）
+- 美联储基准利率
+- 收益率曲线利差（10Y-2Y）
+- 美元指数DXY + COMEX黄金
+- VIX恐慌指数
+
+**12小时缓存** — 宏观数据不需要分钟级刷新，写入`~/.hermes/macro_data/real_macro_cache.json`。
+
+**周期判断从代理指标→真实数据：**
+```python
+# 旧: 利差>0.5 → growth_up +2（市场指标猜的）
+# 新: ISM PMI 55.6(≥54强扩张) + GDP 1.5%(温和) + 失业率4.1%(紧就业) → growth=up
+# 通胀: CPI 3.7%(≥3.0%) + 实际利率0.93%(偏低) → inflation=up
+```
+
+**手动覆盖文件示例** (`~/.hermes/macro_data/real_macro_override.json`)：
+```json
+{
+  "ism_pmi": {"value": 55.6, "source": "ISM official report (prnewswire 2026-08-03)"},
+  "gdp_growth": {"value": 1.5, "source": "BEA advance estimate"},
+  "cpi": {"value": 3.7, "source": "BEA PCE core"},
+  "unemployment": {"value": 4.1, "source": "BLS"}
+}
+```
+
+**⚠️ 关键教训：搜索API（TradingEconomics/DuckDuckGo/Bing）反爬严重，HTML页面抓取不稳定。可靠方案是agent用mcp_smart_search/搜索拉到snippet中包含的数据值，手动写入override文件。Yahoo Finance API稳定可靠用于实时市场数据。**
+
+**集成位置：** `adversarial_framework.py` analyze()函数头部，七源信号采集之前自动调用。
+
+**使用：**
+```bash
+# 独立运行查看当前宏观数据
+python3 scripts/real_macro_fetcher.py
+
+# 集成运行（analyze()自动调用，无需手动）
+python3 scripts/adversarial_framework.py 黄金 --critic
+```
+
 
 
 
@@ -504,6 +563,9 @@ XGBoost(非线性): 🟢94%买入 — 景气75 + 低RSI = 恐慌底好货  (已�
 | `scripts/kline_analyzer.py` | 脚本 | K线形态+CAN SLIM突破+量价+支撑阻力 |
 | `scripts/deterministic_validator.py` | 脚本 | 5层纯规则验证(铁律/Kelly/禁词/数据完整性) |
 | `scripts/monday_monitor.py` | 脚本 | 周一盯盘(日经+创新药+利弗莫尔) |
+| `scripts/adversarial_critic.py` | 脚本 | **跨模型对抗审查引擎(v1.0, 2026-08-05)** — DeepSeek审查GLM(交叉异构)。零上下文独立审查→评级+批评+ICL教训。`--critic`开关 |
+| `scripts/real_macro_fetcher.py` | 脚本 | **真实宏观数据采集(v1.0, 2026-08-05)** — 拉真实GDP/PMI/CPI/失业率/实际利率，替代代理指标。详见`references/real-macro-data-architecture.md` |
+| `references/real-macro-data-architecture.md` | 参考 | 真实宏观数据采集架构(数据源优先级+ICL教训链+周期判断对比) |
 | `references/investment-classics.md` | 参考 | 荀玉根50书+四类+9位大师→13条引擎规则 |
 | `references/framework-review.md` | 参考 | 机构级框架评审（零售B+/机构D，9条改进全部完成） |
 | `references/institutional-review.md` | 参考 | 高盛视角评审（风控/交易执行/模型治理/团队/合规） |
@@ -1169,6 +1231,10 @@ RapidOCR部署在`~/paddle-venv/`，自动回退tesseract。PaddleOCR原生引�
 - **🔴 对抗框架跨资产信号必须按资产类型分流（2026-08-04发现+修复）**：`adversarial_framework.py`源4(跨资产)中DXY/铜金比/油金比原对所有资产触发——"铜金比高→黄金弱"对A股ETF是噪声信号，导致半导体设备多出2条不相关空头信号(9.0→9.0虚假打平)。修复：商品专用信号(DXY/铜金比/油金比)只在`is_commodity=True`时触发，A股走专用链(北向资金代理/AH溢价/股债收益差)。通用信号(美10Y/VIX)保留对所有资产触发。修复后半导体设备空头从9.0→7.5(去掉噪声)，判决从50%→55%偏多(更准确)。commit `3041c10`。
 
 - **🔴 周期源(源3)增长/通胀信号必须按资产类型分流（2026-08-05 ICL审查发现+修复）**：`adversarial_framework.py`源3(经济周期)原对全部资产一刀切"全球增长上行=多头/通胀上行=空头"。DeepSeek对抗审查发现逻辑矛盾: ①"全球增长上行"对黄金是空头(避险需求降低)，不是多头 ②"通胀上行"对黄金应该是多头(对冲需求)，不是空头 ③经济周期因子在多/空/中性三个列表中重复出现=权重膨胀。修复:源3按资产类型分流——黄金(增长↑→空头/通胀↑→多头)、商品(增长↑→多头)、成长股(增长↑→多头)、其他(中性)。commit `bc3e84b`。**教训(ICL): 跨资产信号和宏观信号都必须先明确资产属性，不能一刀切。**
+
+- **🔴 必须用真实经济数据而非代理指标判断经济周期（2026-08-05用户核心批评）**：用户原话"你从哪看到的全球增长上行？你作为AI工程化落地，必须有可靠的实时的前置信息获取"。旧引擎用收益率利差/纳指5日趋势/铜金比三个市场代理指标"猜"增长方向——没有一个是真实经济数据(GDP/PMI/就业)。DeepSeek审查首批评分D级即因此。修复：新增`real_macro_fetcher.py`，每次分析前拉真实GDP/ISM PMI/CPI/失业率/实际利率。**教训：投资分析的第一步是前置数据采集的可靠性，没有真实数据基础的结论不可信。commit `a2d762b`。**
+
+- **🔴 搜索引擎/网页抓取宏观数据不稳定，手动override文件是可靠方案（2026-08-05实战）**：TradingEconomics反爬、DuckDuckGo/Bing限流、Yahoo Finance API稳定但只有市场指标没有经济数据。可靠方案：agent用mcp_smart_search/搜索拉到snippet中的数据值→手动写入`~/.hermes/macro_data/real_macro_override.json`→引擎自动读取。Yahoo Finance用于实时市场数据(利率/黄金/DXY/VIX)。FRED API如有key是最权威来源。
 
 - **🔴 高盛报告解读规则（2026-07-31）**：用户转发研报（如高盛《资金流向》）时，不要只摘要——必须翻译成对用户持仓的直接操作含义。格式：①研报核心3句话 ②对各持仓的直接影响 ③是否修正之前的操作建议。高盛"CTA卖盘10:1不对称"+"全球杠杆93%分位"→操作建议砍半试仓。研报是宏观信号→必须映射到个股层面。
 
