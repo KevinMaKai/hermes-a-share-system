@@ -1,14 +1,14 @@
 --- 
 name: a-share-etf-strategy
 description: "A股科技ETF投资分析：中美宏观框架 + Serenity瓶颈理论 + 实时数据抓取 + 每日策报"
-version: 3.14.0
+version: 3.15.0
 platforms: [linux]
 metadata:
   hermes:
     tags: [a-share, etf, investment, serenity, china, macro, ai-supply-chain]
 ---
 
-# A股科技ETF投资分析策略 v3.14
+# A股科技ETF投资分析策略 v3.15
 
 **完整投资决策引擎 + 六模异构对抗流水线 + 动态权重 + 三档决策 + A股个股筛选。禁止绕过。**
 
@@ -20,6 +20,8 @@ metadata:
 **v3.13新增：** A股个股量化筛选引擎(`stock_screener.py`)——7层个股分析(PE/ROE/股息/技术/风险/周期/行业地位)，稳定度评分0-100，22只核心股票池。
 
 **v3.14新增(2026-08-04)：** 对抗框架v2.0——加权裁判(周期/风险×2.0)+源7新闻情绪+A股专用跨资产信号(北向代理/AH溢价/股债收益差)+8种历史形态+Pattern 2 Reflexion反思层。跨资产信号分流修复(商品专用DXY/铜金比/油金比不再误触发A股)。OCR升级RapidOCR(ONNX引擎)。
+
+**v3.15新增(2026-08-05)：** Pattern 7 跨模型对抗审查+ICL——`adversarial_critic.py`在每轮分析后用异构模型(GLM分析→DeepSeek审查/DeepSeek分析→GLM审查)做零上下文独立审查。审查教训自动沉淀到`~/.hermes/macro_data/icl_lessons.json`，下次分析前自动注入(最近5条)。周期源(源3)按资产类型分流:黄金/商品/成长股各自独立的增长-通胀信号逻辑(DeepSeek审查首轮发现"全球增长上行对黄金是空头不是多头"→已修复)。commit `bc3e84b`。
 
 ## ⚙️ 全局规则：多subagent聚合 + 多源异构对抗协议（v3.9 — 2026-07-20）
 
@@ -316,6 +318,26 @@ L9   LASSO因子筛选  VIF共线性检测+21维自动压零冗余 (lasso_factor
 | **#2 Reflexion** | 裁判决后自我审视→修正偏差(群体思维/高风险/周期逆风/多源共识) |
 
 **v2.0升级(2026-08-04)：加权裁判 + 源7新闻情绪 + A股跨资产 + 8形态 + Reflexion**
+**v2.1升级(2026-08-05)：Pattern 7 跨模型对抗审查 + ICL + 周期源按资产类型分流**
+
+#### Pattern 7: 跨模型对抗审查 (adversarial_critic.py, v2.1新增)
+
+**触发方式：** `python3 adversarial_framework.py <资产> --critic` 或设 `ENABLE_CRITIC=1` 环境变量
+
+**工作原理：**
+1. 主模型(GLM-5.1)完成七源对抗分析→输出判决(看多/空/中性)+多空信号清单
+2. 分析摘要自动传入 `adversarial_critic.py` → 用**不同模型**(DeepSeek-V4)做零上下文独立审查
+3. 审查者输出: 综合评级(A/B/C/D) + 结构化批评(事实/逻辑/完整性/偏见/操作/风险) + 教训(ICL lessons)
+4. 教训沉淀到 `~/.hermes/macro_data/icl_lessons.json`，下次审查前自动注入(最近5条)
+5. **交叉审查**: 当前主模型glm→审查用deepseek; 当前deepseek→审查用glm。永远异构。
+
+**ICL闭环实例(2026-08-05首轮):**
+- DeepSeek审查黄金分析→发现3个问题:
+  - 🔴"全球增长上行"对黄金是空头(避险需求降低)，不是多头 ← 逻辑矛盾
+  - 🔴"通胀上行→实际利率高"对黄金方向错误，黄金是通胀对冲 ← 信号方向反转
+  - 🔴多个信号共用同一宏观因子(经济周期在多头/空头/中性重复计权) ← 权重膨胀
+- 3条教训注入ICL→立即修复源3(经济周期)代码: 按资产类型分流信号
+- **这正是ICL的核心价值**: 每一轮分析都比上一轮更准确，因为审查教训自动注入
 
 **七源异构信号采集：**
 
@@ -358,7 +380,7 @@ L9   LASSO因子筛选  VIF共线性检测+21维自动压零冗余 (lasso_factor
 **独立运行：** `python3 scripts/adversarial_framework.py <资产名>` (支持ETF名+商品名如"黄金")
 **集成运行：** `quant_decision.py`在引擎扫描后自动对top候选运行对抗验证
 
-详见 `references/agentic-design-patterns.md` 和 `references/adversarial-v2-architecture.md`。
+详见 `references/agentic-design-patterns.md`、`references/adversarial-v2-architecture.md` 和 `references/icl-adversarial-critic.md`。
 
 
 
@@ -1145,6 +1167,8 @@ RapidOCR部署在`~/paddle-venv/`，自动回退tesseract。PaddleOCR原生引�
 - **quant_decision.py CLI参数用中文资产名，不是代码（2026-08-03）**：`python3 scripts/quant_decision.py 半导体设备`(ASSETS字典key)有效；传数字代码`159516`→`HTTP Error 404`/无结果。data_fetcher.py的sym才是ASCII代码。引擎找不到资产时先试中文名，再查ASSETS字典确认。
 
 - **🔴 对抗框架跨资产信号必须按资产类型分流（2026-08-04发现+修复）**：`adversarial_framework.py`源4(跨资产)中DXY/铜金比/油金比原对所有资产触发——"铜金比高→黄金弱"对A股ETF是噪声信号，导致半导体设备多出2条不相关空头信号(9.0→9.0虚假打平)。修复：商品专用信号(DXY/铜金比/油金比)只在`is_commodity=True`时触发，A股走专用链(北向资金代理/AH溢价/股债收益差)。通用信号(美10Y/VIX)保留对所有资产触发。修复后半导体设备空头从9.0→7.5(去掉噪声)，判决从50%→55%偏多(更准确)。commit `3041c10`。
+
+- **🔴 周期源(源3)增长/通胀信号必须按资产类型分流（2026-08-05 ICL审查发现+修复）**：`adversarial_framework.py`源3(经济周期)原对全部资产一刀切"全球增长上行=多头/通胀上行=空头"。DeepSeek对抗审查发现逻辑矛盾: ①"全球增长上行"对黄金是空头(避险需求降低)，不是多头 ②"通胀上行"对黄金应该是多头(对冲需求)，不是空头 ③经济周期因子在多/空/中性三个列表中重复出现=权重膨胀。修复:源3按资产类型分流——黄金(增长↑→空头/通胀↑→多头)、商品(增长↑→多头)、成长股(增长↑→多头)、其他(中性)。commit `bc3e84b`。**教训(ICL): 跨资产信号和宏观信号都必须先明确资产属性，不能一刀切。**
 
 - **🔴 高盛报告解读规则（2026-07-31）**：用户转发研报（如高盛《资金流向》）时，不要只摘要——必须翻译成对用户持仓的直接操作含义。格式：①研报核心3句话 ②对各持仓的直接影响 ③是否修正之前的操作建议。高盛"CTA卖盘10:1不对称"+"全球杠杆93%分位"→操作建议砍半试仓。研报是宏观信号→必须映射到个股层面。
 

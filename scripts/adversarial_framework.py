@@ -739,9 +739,53 @@ def analyze(name, macro_batch=None):
     if macro_batch is None:
         print("⏳ 抓取宏观数据...")
         macro_batch = {k: yfetch(v, "3mo") for k, v in MACRO_SYMS.items()}
+        
+        # ===== v2.2: 真实宏观经济数据注入 =====
+        # 替代旧引擎用利差/纳指/铜金比"猜"增长方向的做法
+        # 直接拉GDP/PMI/CPI/失业率等官方数据
+        try:
+            from real_macro_fetcher import fetch_all as fetch_real_macro
+            real_data = fetch_real_macro()
+            macro_batch["_real_macro"] = real_data
+        except Exception as e:
+            print(f"  ⚠️ 真实宏观数据获取失败: {e}")
 
-    # 经济周期
-    cycle = EconomicCycle.determine(macro_batch)
+    # 经济周期 (v2.2: 优先用真实数据判断)
+    if "_real_macro" in macro_batch:
+        from real_macro_fetcher import _determine_growth, _determine_inflation, _cycle_quadrant
+        real = macro_batch["_real_macro"]
+        growth_dir = _determine_growth(real)
+        inflation_dir = _determine_inflation(real)
+        cycle_name = _cycle_quadrant(growth_dir, inflation_dir)
+        
+        # 用真实数据构建周期判断
+        CYCLE_MAP = {
+            "复苏期": {"name": "复苏期", "emoji": "🟢", "growth": growth_dir, "inflation": inflation_dir,
+                     "growth_score": 2 if growth_dir == "up" else 0,
+                     "inflation_score": -1 if inflation_dir == "down" else 0},
+            "过热期": {"name": "过热期", "emoji": "🟡", "growth": growth_dir, "inflation": inflation_dir,
+                     "growth_score": 2 if growth_dir == "up" else 0,
+                     "inflation_score": 2 if inflation_dir == "up" else 0},
+            "滞胀期": {"name": "滞胀期", "emoji": "🔴", "growth": growth_dir, "inflation": inflation_dir,
+                     "growth_score": -2 if growth_dir == "down" else 0,
+                     "inflation_score": 2 if inflation_dir == "up" else 0},
+            "衰退期": {"name": "衰退期", "emoji": "🔵", "growth": growth_dir, "inflation": inflation_dir,
+                     "growth_score": -2 if growth_dir == "down" else 0,
+                     "inflation_score": -1 if inflation_dir == "down" else 0},
+        }
+        cycle = CYCLE_MAP.get(cycle_name, EconomicCycle.determine(macro_batch))
+        
+        # 打印真实数据
+        if real.get("ism_pmi"):
+            print(f"  🏭 ISM PMI: {real['ism_pmi']['value']}")
+        if real.get("gdp_growth"):
+            print(f"  📈 GDP: {real['gdp_growth']['value']}%")
+        if real.get("cpi"):
+            print(f"  💰 CPI: {real['cpi']['value']}%")
+        print(f"  → 周期判断(真实数据): {cycle_name} (增长:{growth_dir} 通胀:{inflation_dir})")
+    else:
+        cycle = EconomicCycle.determine(macro_batch)
+    
     cycle_fit = EconomicCycle.asset_fit(name, cycle["name"])
 
     # ===== 七源异构信号采集 (v2.0: +新闻情绪) =====
@@ -805,7 +849,7 @@ def print_report(result):
     # 经济周期
     print(f"\n  🔄 经济周期: {cycle['emoji']} {cycle['name']}")
     print(f"     增长:{'↑' if cycle['growth']=='up' else '↓'}(score={cycle['growth_score']:+d}) "
-          f"通胀:{'↑' if cycle['inflation']=='up' else '↓'}(score={cycle['infl_score']:+d})")
+          f"通胀:{'↑' if cycle['inflation']=='up' else '↓'}(score={cycle.get('inflation_score', cycle.get('infl_score', 0)):+d})")
 
     # 多空对抗
     print(f"\n  📊 多空对抗:")
