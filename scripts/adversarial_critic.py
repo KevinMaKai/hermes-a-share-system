@@ -76,6 +76,165 @@ class CriticEngine:
                             break
         self.base_url = "https://api.deepseek.com/anthropic"
     
+    def _extract_json(self, text):
+        """
+        从文本中提取JSON — 三级容错:
+        1. 括号匹配提取最大JSON块
+        2. 截断JSON自动修复(补全缺失的右括号/引号/逗号)
+        3. 修复失败则降级保留原始文本
+        """
+        import re
+        
+        # --- 第1步: 括号匹配找JSON边界 ---
+        # 找第一个 {
+        start = text.find("{")
+        if start == -1:
+            return self._fallback_review(text)
+        
+        depth = 0
+        in_string = False
+        escape = False
+        end = -1
+        
+        for i in range(start, len(text)):
+            ch = text[i]
+            if escape:
+                escape = False
+                continue
+            if ch == "\\" and in_string:
+                escape = True
+                continue
+            if ch == '"' and not escape:
+                in_string = not in_string
+                continue
+            if in_string:
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+        
+        if end == -1:
+            # JSON被截断了 — 没有匹配的右括号
+            # 尝试修复: 取从start到文本末尾,逐步补全
+            json_str = text[start:].strip()
+        else:
+            json_str = text[start:end+1]
+        
+        # --- 第2步: 尝试直接解析 ---
+        try:
+            return json.loads(json_str)
+        except json.JSONDecodeError:
+            pass
+        
+        # --- 第3步: 清理常见格式问题后重试 ---
+        # 去尾部多余逗号
+        cleaned = re.sub(r',\s*([}\]])', r'\1', json_str)
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            pass
+        
+        # --- 第4步: 截断修复 — 补全缺失的括号 ---
+        if end == -1:
+            # 统计未闭合的括号
+            opens_braces = json_str.count("{") - json_str.count("}")
+            opens_brackets = json_str.count("[") - json_str.count("]")
+            
+            # 先尝试闭合字符串
+            fixed = json_str.strip()
+            # 如果在字符串中间被截断,补一个引号
+            # 统计未转义的引号数
+            quote_count = 0
+            i = 0
+            while i < len(fixed):
+                if fixed[i] == "\\":
+                    i += 2
+                    continue
+                if fixed[i] == '"':
+                    quote_count += 1
+                i += 1
+            if quote_count % 2 == 1:
+                fixed += '"'
+            
+            # 补逗号(如果最后一个非空白字符不是,或{或[)
+            fixed_stripped = fixed.rstrip()
+            if fixed_stripped and fixed_stripped[-1] not in ",{[:\"":
+                fixed += ","
+            
+            # 闭合括号
+            fixed += "]" * max(0, opens_brackets) + "}" * max(0, opens_braces)
+            
+            # 清理多余的逗号
+            fixed = re.sub(r',\s*([}\]])', r'\1', fixed)
+            
+            try:
+                return json.loads(fixed)
+            except json.JSONDecodeError:
+                # 最后尝试: 逐个补全
+                for attempt in range(3):
+                    try:
+                        return json.loads(fixed)
+                    except json.JSONDecodeError as e:
+                        pos = e.pos if hasattr(e, 'pos') else 0
+                        err_msg = str(e)
+                        if "Expecting" in err_msg and "delimiter" in err_msg:
+                            # 在错误位置插入逗号
+                            fixed = fixed[:pos] + "," + fixed[pos:]
+                        elif "Expecting" in err_msg and "value" in err_msg:
+                            # 可能是键没有值,删除这个键
+                            pass
+                        elif "Unqualified" in err_msg or "control" in err_msg:
+                            # 控制字符问题
+                            fixed = re.sub(r'[\x00-\x1f]', ' ', fixed)
+                        else:
+                            break
+            
+            # 修复失败 — 至少提取已解析的部分
+            return self._partial_review(text, json_str)
+        
+        return self._fallback_review(text)
+    
+    def _partial_review(self, text, json_str):
+        """从截断的JSON中尽力提取已有内容"""
+        import re
+        # 尝试提取每条criticism的point字段
+        criticisms = []
+        for m in re.finditer(r'"type"\s*:\s*"([^"]*)".*?"point"\s*:\s*"([^"]*)"', json_str, re.DOTALL):
+            criticisms.append({"type": m.group(1), "severity": "中", "point": m.group(2)[:200]})
+        
+        # 尝试提取quality
+        quality = "?"
+        qm = re.search(r'"overall_quality"\s*:\s*"([^"]*)"', json_str)
+        if qm:
+            quality = qm.group(1)
+        
+        # 尝试提取lessons
+        lessons = []
+        for m in re.finditer(r'"category"\s*:\s*"([^"]*)".*?"lesson"\s*:\s*"([^"]*)"', json_str, re.DOTALL):
+            lessons.append({"category": m.group(1), "lesson": m.group(2)})
+        
+        if criticisms or quality != "?" or lessons:
+            return {
+                "criticisms": criticisms or [{"type": "解析部分失败", "severity": "低", "point": text[:200]}],
+                "overall_quality": quality,
+                "lessons": lessons,
+            }
+        
+        return self._fallback_review(text)
+    
+    @staticmethod
+    def _fallback_review(text):
+        """降级: 无法解析JSON时保留原始文本"""
+        return {
+            "criticisms": [{"type": "解析失败", "severity": "低", "point": text[:300]}],
+            "overall_quality": "?",
+            "lessons": [],
+        }
+    
     def _load_icl(self):
         """加载历史教训"""
         try:
@@ -185,30 +344,8 @@ JSON格式: {"criticisms":[{"type":"类型","severity":"高/中/低","point":"�
             try:
                 review = json.loads(text)
             except json.JSONDecodeError:
-                # 尝试提取JSON (贪婪匹配最大花括号块)
-                import re
-                # 先尝试找完整的JSON对象
-                matches = re.findall(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', text, re.DOTALL)
-                if matches:
-                    best = max(matches, key=len)
-                    try:
-                        review = json.loads(best)
-                    except:
-                        try:
-                            cleaned = best.replace("\n", " ").replace(",}", "}").replace(",]", "]")
-                            review = json.loads(cleaned)
-                        except:
-                            review = {
-                                "criticisms": [{"type": "解析失败", "severity": "低", "point": text[:300]}],
-                                "overall_quality": "?",
-                                "lessons": [],
-                            }
-                else:
-                    review = {
-                        "criticisms": [{"type": "解析失败", "severity": "低", "point": text[:300]}],
-                        "overall_quality": "?",
-                        "lessons": [],
-                    }
+                # 用括号匹配提取完整JSON (替代弱正则)
+                review = self._extract_json(text)
             
             review["raw_response"] = text[:500]
             review["critic_model"] = self.critic_config["name"]

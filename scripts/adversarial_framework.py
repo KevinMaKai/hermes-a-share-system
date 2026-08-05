@@ -685,27 +685,36 @@ class AdversarialDebate:
         }
 
 
-def _summarize_for_critic(name, price, cycle, debate, sources):
-    """生成分析摘要供对抗审查者审阅"""
+def _summarize_for_critic(name, price, cycle, debate, sources, macro_batch=None):
+    """生成分析摘要供对抗审查者审阅 — 精简版,确保不超长"""
     lines = [
-        f"资产: {name}",
-        f"现价: {price}",
-        f"经济周期: {cycle.get('name', '?')}",
-        f"引擎判决: {debate.get('verdict', '?')}",
-        f"置信度: {debate.get('confidence', '?')}/100",
+        f"资产: {name} | 现价: {price}",
+        f"经济周期: {cycle.get('name', '?')} (增长:{cycle.get('growth','?')} 通胀:{cycle.get('inflation','?')})",
+        f"引擎判决: {debate.get('verdict', '?')} | 置信度: {debate.get('confidence', '?')}/100",
         f"多头加权: {debate.get('bull_weighted', '?')} | 空头加权: {debate.get('bear_weighted', '?')}",
-        f"Reflexion反思: {debate.get('reflexion', {}).get('factors', ['无'])}",
-        "",
-        "多头信号:",
     ]
-    for pt in debate.get("bull_points", []):
-        lines.append(f"  + {pt}")
+    
+    # 加入真实宏观数据摘要
+    if macro_batch and "_real_macro" in macro_batch:
+        real = macro_batch["_real_macro"]
+        macro_parts = []
+        if real.get("gdp_growth"):
+            macro_parts.append(f"GDP={real['gdp_growth']['value']}%")
+        if real.get("cpi"):
+            macro_parts.append(f"CPI={real['cpi']['value']}%")
+        if real.get("unemployment"):
+            macro_parts.append(f"失业率={real['unemployment']['value']}%")
+        if real.get("fed_rate"):
+            macro_parts.append(f"联储利率={real['fed_rate']['value']}%")
+        if macro_parts:
+            lines.append(f"宏观数据(FRED): {' '.join(macro_parts)}")
+    
+    lines += ["", "多头信号:"]
+    for pt in debate.get("bull_points", [])[:5]:
+        lines.append(f"  + {pt[:120]}")
     lines.append("空头信号:")
-    for pt in debate.get("bear_points", []):
-        lines.append(f"  - {pt}")
-    lines.append("中性信号:")
-    for pt in debate.get("neutral_points", [])[:5]:
-        lines.append(f"  = {pt}")
+    for pt in debate.get("bear_points", [])[:5]:
+        lines.append(f"  - {pt[:120]}")
     
     return "\n".join(lines)
 
@@ -814,7 +823,7 @@ def analyze(name, macro_batch=None):
             from adversarial_critic import CriticEngine, print_review
             critic = CriticEngine(current_model=os.environ.get("MAIN_MODEL", "glm"))
             # 生成分析摘要供审查
-            analysis_summary = _summarize_for_critic(name, price, cycle, debate_result, sources)
+            analysis_summary = _summarize_for_critic(name, price, cycle, debate_result, sources, macro_batch)
             critic_review = critic.review(analysis_summary, asset_name=name)
         except Exception as e:
             critic_review = {"error": str(e)}
