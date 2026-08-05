@@ -28,7 +28,7 @@ v2.0升级:
   python3 adversarial_framework.py 半导体设备
 """
 
-import urllib.request, json, math, sys
+import urllib.request, json, math, sys, os
 from datetime import datetime
 from collections import OrderedDict
 
@@ -142,7 +142,10 @@ class SignalSources:
 
     @staticmethod
     def source_macro_cycle(name, macro_batch):
-        """源3: 经济周期 (EconomicCycle四象限)"""
+        """源3: 经济周期 (EconomicCycle四象限)
+        注意: 增长/通胀方向对不同资产类别影响不同,
+        不能一刀切地说增长上行=利好。
+        """
         signals = {"bull": [], "bear": [], "neutral": []}
         cycle = EconomicCycle.determine(macro_batch)
         fit = EconomicCycle.asset_fit(name, cycle["name"])
@@ -155,16 +158,41 @@ class SignalSources:
         else:
             signals["neutral"].append(f"{cycle['name']}→{name}中性")
 
-        # 增长/通胀细分
+        # 增长/通胀细分 — 按资产类型区分影响
+        is_commodity = name in COMMODITY_SYMS
+        is_growth_asset = name in ("半导体设备", "机器人", "创新药", "锂电池", "电力")
+
         if cycle["growth"] == "up":
-            signals["bull"].append("全球增长上行")
+            if is_commodity:
+                # 商品: 增长上行→工业需求增加→利好铜/原油, 对黄金中性偏空(避险需求降低)
+                if name == "黄金":
+                    signals["bear"].append("全球增长上行→避险需求降低,黄金承压")
+                else:
+                    signals["bull"].append("全球增长上行→工业需求增加")
+            elif is_growth_asset:
+                signals["bull"].append("全球增长上行→成长股盈利预期改善")
+            else:
+                signals["neutral"].append("全球增长上行")
         else:
-            signals["bear"].append("全球增长下行")
+            if is_commodity:
+                if name == "黄金":
+                    signals["bull"].append("全球增长下行→避险需求升,黄金受益")
+                else:
+                    signals["bear"].append("全球增长下行→工业需求减弱")
+            else:
+                signals["bear"].append("全球增长下行→盈利承压")
 
         if cycle["inflation"] == "up":
-            signals["bear"].append("通胀上行→实际利率高")
+            if name == "黄金":
+                # 黄金: 通胀上行→对冲需求→利好(但实际利率方向取决于利率增速)
+                signals["bull"].append("通胀上行→黄金对冲需求")
+            else:
+                signals["bear"].append("通胀上行→实际利率高,压制估值")
         else:
-            signals["bull"].append("通胀下行→实际利率低")
+            if name == "黄金":
+                signals["bear"].append("通胀下行→黄金对冲需求减弱")
+            else:
+                signals["bull"].append("通胀下行→实际利率低,利好估值")
 
         return signals
 
@@ -657,6 +685,31 @@ class AdversarialDebate:
         }
 
 
+def _summarize_for_critic(name, price, cycle, debate, sources):
+    """生成分析摘要供对抗审查者审阅"""
+    lines = [
+        f"资产: {name}",
+        f"现价: {price}",
+        f"经济周期: {cycle.get('name', '?')}",
+        f"引擎判决: {debate.get('verdict', '?')}",
+        f"置信度: {debate.get('confidence', '?')}/100",
+        f"多头加权: {debate.get('bull_weighted', '?')} | 空头加权: {debate.get('bear_weighted', '?')}",
+        f"Reflexion反思: {debate.get('reflexion', {}).get('factors', ['无'])}",
+        "",
+        "多头信号:",
+    ]
+    for pt in debate.get("bull_points", []):
+        lines.append(f"  + {pt}")
+    lines.append("空头信号:")
+    for pt in debate.get("bear_points", []):
+        lines.append(f"  - {pt}")
+    lines.append("中性信号:")
+    for pt in debate.get("neutral_points", [])[:5]:
+        lines.append(f"  = {pt}")
+    
+    return "\n".join(lines)
+
+
 # ===== 主流程 =====
 def analyze(name, macro_batch=None):
     """对单个资产运行多源异构对抗分析"""
@@ -709,6 +762,19 @@ def analyze(name, macro_batch=None):
                   "growth": cycle["growth"], "inflation": cycle["inflation"]}
     debate_result = AdversarialDebate.debate(name, sources, cycle_info)
 
+    # ===== Pattern 7: 跨模型对抗审查 (v2.1新增) =====
+    # 分析完成后,用不同模型做独立审查,沉淀ICL教训
+    critic_review = None
+    if os.environ.get("ENABLE_CRITIC", "0") == "1":
+        try:
+            from adversarial_critic import CriticEngine, print_review
+            critic = CriticEngine(current_model=os.environ.get("MAIN_MODEL", "glm"))
+            # 生成分析摘要供审查
+            analysis_summary = _summarize_for_critic(name, price, cycle, debate_result, sources)
+            critic_review = critic.review(analysis_summary, asset_name=name)
+        except Exception as e:
+            critic_review = {"error": str(e)}
+
     return {
         "asset": name,
         "type": asset_type,
@@ -717,6 +783,7 @@ def analyze(name, macro_batch=None):
         "cycle_fit": cycle_fit,
         "sources": sources,
         "debate": debate_result,
+        "critic_review": critic_review,
     }
 
 
@@ -789,9 +856,25 @@ def print_report(result):
     else:
         print(f"  🟡 周期中性")
 
+    # 对抗审查 (v2.1 Pattern 7)
+    critic = result.get("critic_review")
+    if critic:
+        if "error" in critic:
+            print(f"\n  ⚠️ 对抗审查失败: {critic['error']}")
+        else:
+            from adversarial_critic import print_review
+            print_review(critic, name)
+
 
 if __name__ == "__main__":
     target = sys.argv[1] if len(sys.argv) > 1 else "黄金"
+    
+    # --critic 开关: 启用跨模型对抗审查
+    if "--critic" in sys.argv:
+        os.environ["ENABLE_CRITIC"] = "1"
+        os.environ["MAIN_MODEL"] = "glm"  # 当前主模型
+        sys.argv.remove("--critic")
+        target = sys.argv[1] if len(sys.argv) > 1 else target
 
     # 特殊: 黄金加现货对比
     if target == "黄金":

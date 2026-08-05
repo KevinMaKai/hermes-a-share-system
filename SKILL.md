@@ -1,14 +1,14 @@
 --- 
 name: a-share-etf-strategy
 description: "A股科技ETF投资分析：中美宏观框架 + Serenity瓶颈理论 + 实时数据抓取 + 每日策报"
-version: 3.13.0
+version: 3.14.0
 platforms: [linux]
 metadata:
   hermes:
     tags: [a-share, etf, investment, serenity, china, macro, ai-supply-chain]
 ---
 
-# A股科技ETF投资分析策略 v3.13
+# A股科技ETF投资分析策略 v3.14
 
 **完整投资决策引擎 + 六模异构对抗流水线 + 动态权重 + 三档决策 + A股个股筛选。禁止绕过。**
 
@@ -18,6 +18,8 @@ metadata:
 决策输出：**三档（买入/观察/回避）+ 动态权重（VIX自适应）+ 便宜陷阱检测（回测驱动）+ 多源异构对抗（Agentic Design Pattern #5 Multi-Agent Debate）**。
 
 **v3.13新增：** A股个股量化筛选引擎(`stock_screener.py`)——7层个股分析(PE/ROE/股息/技术/风险/周期/行业地位)，稳定度评分0-100，22只核心股票池。
+
+**v3.14新增(2026-08-04)：** 对抗框架v2.0——加权裁判(周期/风险×2.0)+源7新闻情绪+A股专用跨资产信号(北向代理/AH溢价/股债收益差)+8种历史形态+Pattern 2 Reflexion反思层。跨资产信号分流修复(商品专用DXY/铜金比/油金比不再误触发A股)。OCR升级RapidOCR(ONNX引擎)。
 
 ## ⚙️ 全局规则：多subagent聚合 + 多源异构对抗协议（v3.9 — 2026-07-20）
 
@@ -1047,8 +1049,12 @@ VIX>25 + 美元↓ → 买黄金，真避险
 
 ## 图片处理
 
-用户频繁发财经App截图（富途/同花顺/华尔街见闻）。vision_analyze 兼容性差。
-优先用 tesseract OCR：`tesseract img.jpg /tmp/ocr -l chi_sim+eng`
+用户频繁发财经App截图（富途/同花顺/华尔街见闻）。vision_analyze 兼容性差（经常幻觉编造内容）。
+**默认用 RapidOCR**（ONNX引擎+PaddleOCR模型，中文准确率90%+，11秒/图）：
+```bash
+bash ~/.hermes/scripts/ocr.sh <图片路径>
+```
+RapidOCR部署在`~/paddle-venv/`，自动回退tesseract。PaddleOCR原生引擎在1.7GB内存机器上OOM+PIR属性bug，已放弃。tesseract作为fallback保留。
 详见 `references/image-ocr-workflow.md`。
 
 ## 已知陷阱
@@ -1137,6 +1143,8 @@ VIX>25 + 美元↓ → 买黄金，真避险
 - **🔴 引擎事件日历是硬编码的，会过期（2026-08-03用户纠正）**：`quant_decision.py` `_events()`硬编码BOJ/FOMC日期，`deterministic_validator.py` `EVENT_WINDOWS`同理。2026-07-30 BOJ开完后引擎仍显示"FOMC: -3天"——因为硬编码了2026-08-01，但**8月根本没有FOMC**（2026全年8次：1/27-28,3/17-18,4/28-29,6/16-17,7/28-29,9/15-16,10/27-28,12/8-9）。**教训：①用户质疑事件日期时先查官方日程(federalreserve.gov / boj.or.jp)，不跟引擎硬编码走 ②引用引擎"距FOMC/BOJ N天"之前先核对官方日历 ③引擎事件日期改完必须重跑验证+git commit/push ④每次央行会议结束后主动更新硬编码日期**。BOJ 2026同样8次(1/22-23,3月,4月,6月,7/30,9月,10月,12月)。
 
 - **quant_decision.py CLI参数用中文资产名，不是代码（2026-08-03）**：`python3 scripts/quant_decision.py 半导体设备`(ASSETS字典key)有效；传数字代码`159516`→`HTTP Error 404`/无结果。data_fetcher.py的sym才是ASCII代码。引擎找不到资产时先试中文名，再查ASSETS字典确认。
+
+- **🔴 对抗框架跨资产信号必须按资产类型分流（2026-08-04发现+修复）**：`adversarial_framework.py`源4(跨资产)中DXY/铜金比/油金比原对所有资产触发——"铜金比高→黄金弱"对A股ETF是噪声信号，导致半导体设备多出2条不相关空头信号(9.0→9.0虚假打平)。修复：商品专用信号(DXY/铜金比/油金比)只在`is_commodity=True`时触发，A股走专用链(北向资金代理/AH溢价/股债收益差)。通用信号(美10Y/VIX)保留对所有资产触发。修复后半导体设备空头从9.0→7.5(去掉噪声)，判决从50%→55%偏多(更准确)。commit `3041c10`。
 
 - **🔴 高盛报告解读规则（2026-07-31）**：用户转发研报（如高盛《资金流向》）时，不要只摘要——必须翻译成对用户持仓的直接操作含义。格式：①研报核心3句话 ②对各持仓的直接影响 ③是否修正之前的操作建议。高盛"CTA卖盘10:1不对称"+"全球杠杆93%分位"→操作建议砍半试仓。研报是宏观信号→必须映射到个股层面。
 
