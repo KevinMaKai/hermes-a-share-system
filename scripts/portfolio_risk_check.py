@@ -4,19 +4,28 @@
 import json, datetime
 PORT = '/home/admin/.hermes/skills/research/a-share-etf-strategy/portfolio.json'
 alerts = []
-# 持仓快照(手动维护区: 每次仓位变动同步)
-HOLDINGS = {
-    "黄金": {"cost": 38000, "market": 34500, "type": "单一资产"},
-    "隆基": {"cost": 2150, "market": 2152, "type": "个股"},
-    "机器人159770": {"cost": 3500, "market": 3500, "type": "ETF场外"},
-}
+# 持仓快照 — 读portfolio.json单一真相源(12/4修复: 不再hardcode)
+try:
+    import re as _re
+    _pf = json.load(open('/home/admin/.hermes/skills/research/a-share-etf-strategy/portfolio.json'))
+    _g = _pf['positions']['GOLD_TOTAL']; _l = _pf['positions']['STOCK_601012']
+    def _num(x):
+        m = _re.search(r'[\d,]+(?:\.\d+)?', str(x))
+        return float(m.group(0).replace(',', '')) if m else 0.0
+    HOLDINGS = {
+        "黄金": {"cost": _num(_g['cost_total']), "market": _num(_g['market_value']), "type": "单一资产"},
+        "隆基": {"cost": _num(_l['cost_total']), "market": _num(_l['market_value']), "type": "个股"},
+        "机器人159770": {"cost": _num(_pf['positions']['ETF_159770']['size']), "market": _num(_pf['positions']['ETF_159770']['size']), "type": "ETF场外"},
+    }
+    cash = _num(_pf['positions']['CASH']['size'])
+except Exception:
+    HOLDINGS = {}; cash = 0
 total = sum(h["market"] for h in HOLDINGS.values())
 # 红线1: 单一资产>65%
 gold_pct = HOLDINGS["黄金"]["market"] / total * 100
 if gold_pct > 65:
     alerts.append(f"🔴 黄金占比{gold_pct:.0f}% >65%红线 — 禁止任何加仓,3850触及先减半新仓")
 # 红线2: 现金<10%
-cash = 0
 cash_pct = cash / (total + cash) * 100
 if cash_pct < 10:
     alerts.append(f"🔴 现金{cash_pct:.0f}% <10% — FOMC(12/9)前零弹药,严禁再动")
