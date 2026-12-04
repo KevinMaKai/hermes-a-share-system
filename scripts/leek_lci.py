@@ -88,21 +88,28 @@ def main():
     top = em[:60] if not degraded else em[:90]
     total_amt = sum(b.get('f6') or 0 for b in top)
 
+    # 名称映射(与K线拉取分离,先建映射表)
+    def map_code(name):
+        if name in ths.values():
+            return [c for c, n in ths.items() if n == name][0]
+        for c, n in ths.items():
+            if n in name or name.rstrip('行业') in n:
+                return c
+        return None
+    # 并发预取K线(12/4性能优化: 3分钟→40秒)
+    from concurrent.futures import ThreadPoolExecutor
+    code_map = {b['f14']: map_code(b['f14']) for b in top}
+    unique_codes = [c for c in set(code_map.values()) if c]
+    def safe_kline(c):
+        try: return c, fetch_ths_kline(c)
+        except Exception: return c, ([], [])
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        klines = dict(ex.map(safe_kline, unique_codes))
     rows = []
     for b in top:
         name = b['f14']
-        # 名称映射: 精确→子串(东财"半导体设备"→同花顺"半导体")
-        code = None
-        if name in ths.values():
-            code = [c for c, n in ths.items() if n == name][0]
-        else:
-            for c, n in ths.items():
-                if n in name or name.rstrip('行业') in n:
-                    code = c; break
-        kl_c, kl_a = ([], [])
-        if code:
-            try: kl_c, kl_a = fetch_ths_kline(code)
-            except Exception: pass
+        code = code_map.get(name)
+        kl_c, kl_a = klines.get(code, ([], [])) if code else ([], [])
         r = dict(name=name, amt=b.get('f6'), f3=b.get('f3'), f8=b.get('f8'),
                  f62=b.get('f62'), f84=b.get('f84'), f109=b.get('f109'), f160=b.get('f160'),
                  kline=(len(kl_c) >= 60))
