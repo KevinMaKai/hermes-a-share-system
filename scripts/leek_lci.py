@@ -20,7 +20,7 @@ EH = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
 TH = {"User-Agent": "Mozilla/5.0", "Referer": "https://q.10jqka.com.cn/"}
 
 def fetch_em_boards():
-    """东财clist带重试;失败返回[]由主流程降级"""
+    """东财clist带重试;失败返回[]由主流程降级 12/8修复: 盘中502时静默二次重试"""
     import time as _t
     out = []
     for attempt in range(3):

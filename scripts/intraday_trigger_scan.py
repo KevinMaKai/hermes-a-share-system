@@ -10,6 +10,24 @@ import json, re, os, sys, urllib.request, datetime
 POOL = '/home/admin/.hermes/skills/research/a-share-etf-strategy/tech_watchlist.json'
 STATE = '/home/admin/.hermes/scripts/intraday_state.json'
 HELD = [  # 持仓哨兵(止损/止盈带) — 改持仓时同步改这里
+    {"code": "sz002472", "name": "双环传动", "band": (35, 37), "type": "买入带",
+     "msg": "🎯双环进带35-37: 机器人减速器二线+马斯克1400万只谐波叙事,买100股,止损32.5(60日低下方),目标44 — 缩量确认再动"},
+    {"code": "sz002050", "name": "三花智控", "band": (29.5, 29.8), "type": "止损",
+     "msg": "🔴三花止损: 带下沿失守,无条件出100股"},
+    {"code": "sz002050", "name": "三花智控", "band": (36, 37), "type": "目标",
+     "msg": "🎯三花目标: 36-37减半 — 机器人双链兑现"},
+    {"code": "sh688825", "name": "长鑫科技", "band": (33.5, 34), "type": "止损",
+     "msg": "🔴长鑫止损: 34失守(计划带中枢)=存储逻辑短期证伪,200股无条件出"},
+    {"code": "sh688825", "name": "长鑫科技", "band": (48, 52), "type": "目标",
+     "msg": "🎯长鑫目标: 48减半/52清 — 2027涨价兑现(WSTS 345%)"},
+    {"code": "sz002428", "name": "云南锗业", "band": (64, 64.5), "type": "止损",
+     "msg": "🔴锗业止损: 跌破60日低=InP逻辑证伪,无条件出100股(成本75.7)"},
+    {"code": "sz002428", "name": "云南锗业", "band": (86, 95), "type": "目标",
+     "msg": "🎯锗业目标: 86减半/95清 — InP衬底涨价兑现"},
+    {"code": "sh600141", "name": "兴发集团", "band": (16.5, 16.8), "type": "止损",
+     "msg": "🔴兴发止损: 跌破2024磨底区=磷周期+InP双证伪,无条件出100股"},
+    {"code": "sh600141", "name": "兴发集团", "band": (24, 24.5), "type": "目标",
+     "msg": "🎯兴发目标: 24减半(颈线下沿+MA5月线),29清仓"},
     # 11/30已清仓@0.556(用户两连板日自主决策) — 三线撤岗,重买时恢复
     # {"code": "sz159516", "band": (0.45, 0.465)...},
 
@@ -135,7 +153,14 @@ def check_gold():
     # 30Y清仓线检查(12/4升级: 管¥38k仓位, yahoo源已验证)
     try:
         req = urllib.request.Request("https://query1.finance.yahoo.com/v8/finance/chart/%5ETYX?range=1d&interval=1d", headers={"User-Agent": "Mozilla/5.0"})
-        rr = json.loads(urllib.request.urlopen(req, timeout=10).read())
+        import time as _t
+        rr = None
+        for _ in range(3):  # 12/8: Yahoo限流三次重试
+            try:
+                rr = json.loads(urllib.request.urlopen(req, timeout=10).read()); break
+            except Exception:
+                _t.sleep(4)
+        if not rr: raise RuntimeError('yahoo限流')
         y30 = rr['chart']['result'][0]['meta'].get('regularMarketPrice')
         if y30 and y30 > 5.80:
             st = json.load(open(STATE)) if os.path.exists(STATE) else {}

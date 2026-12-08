@@ -47,6 +47,23 @@ KEYWORDS = [
 ]
 
 
+def fetch_jin10(limit=40):
+    """金十快讯(备用源) — 见闻失败时自动启用,12/8管道修复"""
+    items = []
+    try:
+        req = urllib.request.Request(
+            "https://flash-api.jin10.com/get_flash_list?channel=-8200&vip=1&max_time=",
+            headers={"User-Agent": "Mozilla/5.0", "x-app-id": "bVBF4FyRTn5NJF5n", "x-version": "1.0.0"})
+        raw = json.loads(urllib.request.urlopen(req, timeout=10).read())
+        for it in raw.get("data", [])[:limit]:
+            c = it.get("data", {}).get("content", "")
+            if c:
+                items.append({"time": it.get("time", ""), "title": c[:60],
+                              "content": c, "source": "金十快讯", "url": ""})
+    except Exception as e:
+        print(f"  金十源失败: {e}")
+    return items
+
 def fetch_wallstreetcn():
     """华尔街见闻 — 快讯3频道 + 热门文章"""
     results = []
@@ -192,6 +209,7 @@ def run():
 
     fetchers = [
         ("华尔街见闻", fetch_wallstreetcn),
+        ("金十快讯", fetch_jin10),
         ("证券时报", fetch_stcn),
         ("新浪财经", fetch_sina_news),
         ("同花顺", fetch_10jqka),
