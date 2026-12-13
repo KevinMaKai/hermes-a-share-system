@@ -10,6 +10,7 @@ import json, re, os, sys, urllib.request, datetime
 POOL = '/home/admin/.hermes/skills/research/a-share-etf-strategy/tech_watchlist.json'
 STATE = '/home/admin/.hermes/scripts/intraday_state.json'
 HELD = [  # 持仓哨兵(止损/止盈带) — 改持仓时同步改这里
+    {"code": "sz002916", "name": "深南电路", "band": (210, 225), "type": "buy", "note": "ABF载板大陆#1,带下修版(原230-245被击穿,12/11重画;等缩量企稳)"},
     {"code": "sz002472", "name": "双环传动", "band": (35, 37), "type": "买入带",
      "msg": "🎯双环进带35-37: 机器人减速器二线+马斯克1400万只谐波叙事,买100股,止损32.5(60日低下方),目标44 — 缩量确认再动"},
     {"code": "sz002050", "name": "三花智控", "band": (29.5, 29.8), "type": "止损",

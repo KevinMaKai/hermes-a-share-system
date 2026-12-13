@@ -33,6 +33,23 @@ if cash_pct < 10:
 loss = sum(h["market"] - h["cost"] for h in HOLDINGS.values())
 if loss < -3000:
     alerts.append(f"🟡 总浮亏¥{abs(loss):,.0f} — 压力表:12/9前只扛不加")
+
+# 红线4(12/5新增): 信用利差监测 — 真海啸的先行指标(HYG)
+try:
+    import urllib.request as _ur
+    _r = _ur.urlopen(_ur.Request("https://query1.finance.yahoo.com/v8/finance/chart/HYG?range=5d&interval=1d", headers={"User-Agent":"Mozilla/5.0"}), timeout=8)
+    _d = json.loads(_r.read())['chart']['result'][0]
+    _px = _d['meta'].get('regularMarketPrice')
+    _hist = [c for c in _d['indicators']['quote'][0]['close'] if c]
+    if _px and len(_hist) > 2:
+        _chg = (_px/_hist[0]-1)*100
+        if _chg < -3:
+            alerts.append(f"🔴 HYG高收益债5日{_chg:.1f}% — 信用利差走阔,流动性危机前兆(2008/2020同款先行指标)")
+        else:
+            print(f"HYG信用代理: {_px:.2f}(5日{_chg:+.1f}%) — 信用市场平静")
+except Exception:
+    pass
+
 print(f"=== 组合风险自检 {datetime.date.today()} ===")
 print(f"总资产¥{total+cash:,.0f} | 黄金{gold_pct:.0f}% | 现金{cash_pct:.0f}% | 总浮盈亏{loss:+,.0f}")
 for a in alerts: print(a)
